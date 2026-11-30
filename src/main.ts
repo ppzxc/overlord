@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { pino } from "pino";
 import { adapters } from "./adapters/index.js";
 import { parseArgs } from "./cli.js";
-import { readConfig, runCatalog, runTelegram } from "./commands.js";
+import { readConfig, runCatalog, runNotifyTest, runTelegram } from "./commands.js";
 import { ConfigError } from "./config.js";
 import { checkHealthz, startHealthz } from "./healthz.js";
 import { Liveness, startWatchdog } from "./liveness.js";
 import { runPoller } from "./poller.js";
+import { createDiscordSink } from "./discord.js";
+import { secretOf } from "./notify.js";
 import { TelegramError, type TelegramSink } from "./telegram.js";
 import { createTransport, loadExtraCa } from "./transport.js";
 
@@ -63,6 +65,26 @@ if (command.kind === "telegram") {
   );
 }
 
+if (command.kind === "notify") {
+  try {
+    process.exit(
+      await runNotifyTest(command, {
+        env: process.env,
+        sink,
+        discordSink: createDiscordSink(),
+        out: (text) => process.stdout.write(text),
+        err: (text) => process.stderr.write(text),
+      }),
+    );
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      console.error(e.message);
+      process.exit(1);
+    }
+    throw e;
+  }
+}
+
 if (command.kind === "catalog") {
   let catalogConfig;
   try {
@@ -108,7 +130,7 @@ const logger = pino({
 });
 // 오류 문구에 URL이 섞여 들어와도 비밀값은 남기지 않는다.
 const secrets = [
-  ...Object.values(config.notifiers).map((n) => n.botToken),
+  ...Object.values(config.notifiers).map(secretOf),
   ...Object.values(adapters).flatMap((a) => (a.describe().secrets ?? []).flatMap((name) => (process.env[name] ? [process.env[name]!] : []))),
   ...(config.deadManPingUrl ? [config.deadManPingUrl] : []),
 ];
@@ -139,6 +161,7 @@ await runPoller(
     transport,
     clock: systemClock,
     sink,
+    discordSink: createDiscordSink(),
     version: pkg.version,
     liveness,
     log,

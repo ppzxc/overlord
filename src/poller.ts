@@ -2,9 +2,10 @@ import type { Config } from "./config.js";
 import { resolveFacility } from "./facility.js";
 import { isConnectionFailure } from "./adapter-signals.js";
 import { ProviderHealth, worstFailure, type Failure } from "./health.js";
+import type { DiscordSink } from "./discord.js";
 import { LOOP_TURN, type Liveness } from "./liveness.js";
 import { createHttpClient, secretsOf } from "./http.js";
-import { createShared, errMessage, notifierNamesOf, pollIntervalMs, recordRound, type DayStats, type ProviderStat, type Shared } from "./notify.js";
+import { chatIdOf, createShared, errMessage, maxTextOf, notifierNamesOf, pollIntervalMs, recordRound, type DayStats, type ProviderStat, type Shared } from "./notify.js";
 import { addDays, expandWatch, HOUR_MS, isExpired, isQuiet, kstDate, kstHourKey, msUntilRushEnd, unitKey } from "./schedule.js";
 import { filterSeats } from "./seats.js";
 import { runDailySummary, runHourlySummary } from "./summary.js";
@@ -37,6 +38,8 @@ export interface PollerDeps {
   transport: Transport;
   clock: Clock;
   sink: TelegramSink;
+  /** Discord webhook 전송. Discord 알림 대상이 없으면 안 줘도 된다. */
+  discordSink?: DiscordSink;
   version: string;
   /** 0 이상 1 미만. 지터에 쓴다. 기본은 Math.random. */
   random?: () => number;
@@ -74,6 +77,8 @@ export async function runPoller(deps: PollerDeps, signal: AbortSignal): Promise<
     providers,
     watches: deps.config.watches.map((w) => w.name),
     version: deps.version,
+    // 꺼진 알림 대상은 감시 조건에서 이미 빠져 있다. 켜져 있는 줄 착각하지 않도록 남긴다.
+    disabledNotifiers: Object.entries(deps.config.notifiers).filter(([, n]) => !n.enabled).map(([name]) => name),
   });
   for (const id of providers) deps.liveness?.beat(id, LOOP_TURN);
   await Promise.all([
@@ -385,8 +390,9 @@ async function runProvider(
     let newOpenings = 0;
     for (const entries of pending.values()) for (const e of entries) newOpenings += e.sites.length;
     for (const [name, entries] of pending) {
-      const chatId = config.notifiers[name]!.chatId;
-      for (const part of renderOpenings({ chatId, info, entries, startupSnapshot: firstCycle })) {
+      const notifier = config.notifiers[name]!;
+      const maxText = maxTextOf(notifier);
+      for (const part of renderOpenings({ chatId: chatIdOf(notifier), info, entries, startupSnapshot: firstCycle, ...(maxText ? { maxText } : {}) })) {
         const label = [...new Set(part.items.map((i) => i.entry.watchName))].join(", ");
         if (!(await shared.send(name, label, () => part.message))) break; // 순서를 지키려고 뒤 메시지도 다음 바퀴로 미룬다.
         for (const { entry, sites } of part.items) sites.forEach((s) => entry.known.add(s.name)); // 이 메시지에 실린 자리만 기록한다.

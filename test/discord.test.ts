@@ -49,8 +49,23 @@ describe("Telegram 메시지를 Discord 본문으로 바꾼다", () => {
 
   it("2000자를 넘으면 잘라 400을 피한다", () => {
     const content = toDiscordPayload(msg({ text: "가".repeat(5000) })).content;
-    expect(content).toHaveLength(2000);
+    expect(content.length).toBeLessThanOrEqual(2000);
     expect(content.endsWith("…")).toBe(true);
+  });
+
+  it("줄 경계에서 잘라 링크나 굵은 글씨가 중간에 끊기지 않는다", () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `<b>줄${i}</b> <a href="https://x.kr/${i}">예약 화면</a>`);
+    const content = toDiscordPayload(msg({ text: lines.join("\n") })).content;
+    expect(content.length).toBeLessThanOrEqual(2000);
+    const kept = content.split("\n").slice(0, -1);
+    for (const line of kept) expect(line).toMatch(/^\*\*줄\d+\*\* \[예약 화면\]\(https:\/\/x\.kr\/\d+\)$/);
+    expect(content.endsWith("…(생략)")).toBe(true);
+  });
+
+  it("한 줄이 한도를 넘어 글자 중간에서 잘라도 서로게이트 쌍을 깨지 않는다", () => {
+    const content = toDiscordPayload(msg({ text: "😀".repeat(1500) })).content;
+    expect(content.length).toBeLessThanOrEqual(2000);
+    expect(() => encodeURIComponent(content)).not.toThrow(); // 외톨이 서로게이트면 던진다
   });
 });
 

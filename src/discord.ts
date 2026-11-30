@@ -49,10 +49,26 @@ function htmlToMarkdown(html: string): string {
   return out;
 }
 
+const CUT_MARK = "\n…(생략)";
+
+/**
+ * 한도를 넘으면 줄 경계에서 자른다(굵은 글씨와 링크는 줄을 넘지 않아 마크업이 깨지지 않는다).
+ * 한 줄이 한도를 혼자 넘으면 글자 중간에서 자르되 서로게이트 쌍은 깨지 않는다. 자르지 않으면 400으로 통째로 사라진다.
+ */
+function fitToLimit(markdown: string): string {
+  if (markdown.length <= DISCORD_MAX_TEXT) return markdown;
+  const room = DISCORD_MAX_TEXT - CUT_MARK.length;
+  const lineEnd = markdown.lastIndexOf("\n", room);
+  if (lineEnd > 0) return markdown.slice(0, lineEnd) + CUT_MARK;
+  let end = room;
+  const last = markdown.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--; // 서로게이트 쌍의 앞 절반만 남기지 않는다
+  return `${markdown.slice(0, end)}…`;
+}
+
 /** 메시지를 Discord webhook 본문으로 바꾼다. 2000자를 넘으면 잘라 400을 피한다. */
 export function toDiscordPayload(msg: TelegramMessage): DiscordPayload {
-  const markdown = htmlToMarkdown(msg.text);
-  const content = markdown.length > DISCORD_MAX_TEXT ? `${markdown.slice(0, DISCORD_MAX_TEXT - 1)}…` : markdown;
+  const content = fitToLimit(htmlToMarkdown(msg.text));
   const buttons = (msg.reply_markup?.inline_keyboard ?? []).flat().map((b) => ({
     type: 2 as const,
     style: 5 as const,

@@ -38,6 +38,6 @@ docker compose up -d --build
 
 `npm run typecheck`, `npm run lint`, `npm test`.
 
-알림 시험: `node dist/main.js notify test [config.yaml] [알림 대상]`은 켜진 대상에 소리 나는 시험 메시지를 보낸다(시작 알림은 무음이라 폰이 울리는지는 이것으로 확인한다). Discord는 채널 알림을 "모든 메시지"로 두어야 한다(webhook은 멘션을 하지 않는다).
+알림 시험: `node dist/main.js notify test [config.yaml] [알림 대상]`은 켜진 대상(이름을 주면 꺼 둔 대상도)에 소리 나는 시험 메시지를 보낸다(시작 알림은 무음이라 폰이 울리는지는 이것으로 확인한다). Discord는 채널 알림을 "모든 메시지"로 두어야 한다(webhook은 멘션을 하지 않는다).
 
 예약처 카탈로그: `node dist/main.js catalog <예약처> [<시설>] [--live] [--config config.yaml]`

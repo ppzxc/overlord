@@ -65,10 +65,16 @@ describe("notify test", () => {
     expect(s.telegram).toHaveLength(1);
   });
 
-  it("없는 이름이나 꺼진 대상 이름은 오류다", async () => {
+  it("이름을 직접 주면 꺼 둔 대상도 시험한다(켜기 전에 확인하려는 것이다)", async () => {
     const s = setup();
-    expect(await runNotifyTest({ kind: "notify", sub: "test", configPath: s.path, name: "telegram" }, s.deps)).toBe(1);
-    expect(s.err.join("")).toContain("telegram");
+    expect(await runNotifyTest({ kind: "notify", sub: "test", configPath: s.path, name: "telegram" }, s.deps)).toBe(0);
+    expect(s.telegram).toHaveLength(1);
+  });
+
+  it("없는 이름은 오류다", async () => {
+    const s = setup();
+    expect(await runNotifyTest({ kind: "notify", sub: "test", configPath: s.path, name: "nope" }, s.deps)).toBe(1);
+    expect(s.err.join("")).toContain("nope");
   });
 
   it("전송이 실패하면 상태를 알리고 1을 돌려준다(주소는 싣지 않는다)", async () => {

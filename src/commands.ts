@@ -128,7 +128,7 @@ export interface NotifyTestDeps {
 }
 
 /**
- * notify test: 켜진 알림 대상(이름을 주면 그 하나)마다 소리 나는 시험 메시지를 보낸다.
+ * notify test: 켜진 알림 대상(이름을 주면 꺼진 것이어도 그 하나)마다 소리 나는 시험 메시지를 보낸다.
  * 시작 알림은 무음이라 폰이 울리는지는 이 명령으로만 확인한다.
  */
 export async function runNotifyTest(command: Extract<Command, { kind: "notify" }>, deps: NotifyTestDeps): Promise<number> {
@@ -137,10 +137,11 @@ export async function runNotifyTest(command: Extract<Command, { kind: "notify" }
     return 1;
   }
   const config = readConfig(command.configPath, deps.env);
-  const enabled = Object.entries(config.notifiers).filter(([, n]) => n.enabled);
-  const targets = command.name ? enabled.filter(([name]) => name === command.name) : enabled;
+  // 이름을 직접 주면 꺼 둔 대상도 시험한다(켜기 전에 확인하려는 경우).
+  const all = Object.entries(config.notifiers);
+  const targets = command.name ? all.filter(([name]) => name === command.name) : all.filter(([, n]) => n.enabled);
   if (targets.length === 0) {
-    deps.err(`${command.name ? `켜진 알림 대상 ${command.name}이(가) 없다. ` : ""}쓸 수 있는 값: ${enabled.map(([n]) => n).join(", ") || "(없음)"}\n`);
+    deps.err(`${command.name ? `알림 대상 ${command.name}이(가) 없다. ` : ""}쓸 수 있는 값: ${all.map(([n]) => n).join(", ") || "(없음)"}\n`);
     return 1;
   }
   const text = "🔔 overlord 알림 시험\n이 메시지가 소리와 함께 왔다면 알림이 정상이다.";

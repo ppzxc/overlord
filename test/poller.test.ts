@@ -207,9 +207,9 @@ describe("새 빈자리만 알림", () => {
 
 describe("설정 로딩", () => {
   it("${VAR}를 환경 변수로 치환한다", () => {
-    expect(loadConfig(CONFIG_YAML, ENV).notifiers["default"]?.botToken).toBe(
-      "tok",
-    );
+    expect(loadConfig(CONFIG_YAML, ENV).notifiers["default"]).toMatchObject({
+      botToken: "tok",
+    });
   });
 
   it("참조한 환경 변수가 비어 있으면 거부한다", () => {

@@ -11,8 +11,8 @@ export interface TelegramMessage {
   reply_markup?: { inline_keyboard: { text: string; url: string }[][] };
 }
 
-/** Telegram Bot API가 요청을 거절했거나 응답하지 못했을 때. status가 없으면 네트워크 오류다. */
-export class TelegramError extends Error {
+/** 알림 채널(Telegram, Discord)이 요청을 거절했거나 응답하지 못했을 때. status가 없으면 네트워크 오류다. */
+export class ChannelError extends Error {
   constructor(
     message: string,
     readonly status?: number,
@@ -20,6 +20,13 @@ export class TelegramError extends Error {
     readonly retryAfterSeconds?: number,
   ) {
     super(message);
+    this.name = "ChannelError";
+  }
+}
+
+export class TelegramError extends ChannelError {
+  constructor(message: string, status?: number, retryAfterSeconds?: number) {
+    super(message, status, retryAfterSeconds);
     this.name = "TelegramError";
   }
 }
@@ -71,9 +78,11 @@ export function renderOpenings<E extends OpeningEntry>(opts: {
   entries: E[];
   /** 프로세스를 시작한 뒤 첫 바퀴에서 나가는 메시지인가 */
   startupSnapshot?: boolean;
+  /** 메시지 한 건의 글자 수 한도. 기본은 Telegram의 4096이다. */
+  maxText?: number;
 }): { message: TelegramMessage; items: { entry: E; sites: AvailableSite[] }[] }[] {
   const header = opts.startupSnapshot ? "🔄 재시작 직후 현황" : "🏕 빈자리 발견";
-  const limit = MAX_TEXT - PAGE_MARK_ROOM;
+  const limit = (opts.maxText ?? MAX_TEXT) - PAGE_MARK_ROOM;
   interface Page {
     lines: string[];
     length: number;
@@ -150,9 +159,9 @@ const MAX_RETRY_AFTER_MS = 120_000;
 
 /** 다시 시도할 만한 오류면 기다릴 시간(ms)을, 아니면 undefined를 돌려준다. */
 function retryDelayMs(err: unknown, attempt: number): number | undefined {
-  const status = err instanceof TelegramError ? err.status : undefined;
+  const status = err instanceof ChannelError ? err.status : undefined;
   if (status === 429) {
-    const ms = ((err as TelegramError).retryAfterSeconds ?? 5) * 1000;
+    const ms = ((err as ChannelError).retryAfterSeconds ?? 5) * 1000;
     return ms > MAX_RETRY_AFTER_MS ? undefined : ms;
   }
   return status === undefined || status >= 500 ? BACKOFF_MS[attempt] : undefined;

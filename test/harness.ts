@@ -5,6 +5,7 @@ import { MAX_REQUEST_WAIT_MS } from "../src/http.js";
 import { loadConfig } from "../src/config.js";
 import { Liveness } from "../src/liveness.js";
 import { runPoller } from "../src/poller.js";
+import type { DiscordPayload, DiscordSink } from "../src/discord.js";
 import type { TelegramMessage, TelegramSink } from "../src/telegram.js";
 import type { AvailabilityQuery, Clock, HttpClient, ProviderAdapter, Transport, TransportRequest, TransportResponse } from "../src/types.js";
 
@@ -98,6 +99,8 @@ export function startPoller(
   opts: {
     /** true나 Error를 돌려주면 그 전송 시도가 실패한다. */
     failSend?: () => boolean | Error;
+    /** Discord 전송 시도를 실패시킨다. failSend와 같다. */
+    failDiscord?: () => boolean | Error;
     yaml?: string;
     /** 캘린더 잔여. 기본은 모든 (구역, 날짜)에 잔여가 있다. */
     remaining?: (zone: string, date: string) => number;
@@ -124,6 +127,7 @@ export function startPoller(
   const requests: TransportRequest[] = []; // 상세 조회(zoneAreaAjax)만
   const requestTimes: number[] = [];
   const sent: TelegramMessage[] = [];
+  const discordSent: { url: string; payload: DiscordPayload }[] = [];
   const logs: { msg: string; fields?: Record<string, unknown> }[] = [];
   let attempts = 0;
   const clock = new FakeClock(opts.now);
@@ -142,6 +146,13 @@ export function startPoller(
     },
     getUpdates: async () => [],
   };
+  const discordSink: DiscordSink = {
+    send: async (url, payload) => {
+      const fail = opts.failDiscord?.();
+      if (fail) throw fail instanceof Error ? fail : new Error("전송 실패");
+      discordSent.push({ url, payload });
+    },
+  };
   const liveness = new Liveness(() => clock.now().getTime());
   const controller = new AbortController();
   const done = runPoller(
@@ -152,6 +163,7 @@ export function startPoller(
       transport,
       clock,
       sink,
+      discordSink,
       version: "0.1.0",
       ...(opts.notifyStartup ? { notifyStartup: true } : {}),
       liveness,
@@ -160,7 +172,7 @@ export function startPoller(
     },
     controller.signal,
   );
-  return { liveness, requests, allRequests, requestTimes, sent, logs, attempts: () => attempts, clock, stop: () => (controller.abort(), done) };
+  return { liveness, requests, allRequests, requestTimes, sent, discordSent, logs, attempts: () => attempts, clock, stop: () => (controller.abort(), done) };
 }
 
 const HEAD = `

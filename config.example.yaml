@@ -21,8 +21,12 @@ providers:
   goraebul: { pollIntervalSeconds: 150 }
   # taebaek: { openingRush: { from: "09:55", to: "10:30", dayOfMonth: 1 } }  # dayOfMonth를 쓰면 매월 그 일(KST)에만 쉰다. 생략하면 매일 적용된다. 예약처 기본값(태백 매월 1일 09:55~10:30)과 같은 값이다
   # donghae: { pollIntervalSeconds: 150, openingRush: { from: "10:55", to: "11:30" } }  # 오픈 경쟁 시간(KST). 생략하면 예약처 기본값(동해시 10:55~11:30)
+# 알림 대상. type은 telegram(botToken, chatId)이나 discord(webhookUrl)다. enabled: false로 끄면 감시 조건의 notify에서 빠진다
+# (켜진 대상이 하나도 없는 감시 조건은 시작을 거부한다). 꺼 둔 대상도 ${VAR}는 .env에 채워 둬야 한다.
+# 켜기 전에 `notify test`로 소리 나는 시험 메시지를 보내 본다. Discord는 채널 알림을 "모든 메시지"로 둔다(webhook은 멘션을 하지 않는다).
 notifiers:
-  default: { type: telegram, botToken: ${TELEGRAM_BOT_TOKEN}, chatId: ${TELEGRAM_CHAT_ID} }
+  default: { type: discord, webhookUrl: ${DISCORD_WEBHOOK_URL} }
+  telegram: { type: telegram, enabled: false, botToken: ${TELEGRAM_BOT_TOKEN}, chatId: ${TELEGRAM_CHAT_ID} }
 watches:
   - name: 10월 주말 숲속야영장
     provider: goraebul

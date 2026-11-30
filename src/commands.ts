@@ -5,7 +5,8 @@ import { renderForestLive, renderForestZones } from "./catalog-foresttrip.js";
 import { defaultFacility, resolveFacility } from "./facility.js";
 import type { Command } from "./cli.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
-import { TelegramError, chatsFromUpdates, type TelegramSink } from "./telegram.js";
+import { toDiscordPayload, type DiscordSink } from "./discord.js";
+import { ChannelError, TelegramError, chatsFromUpdates, type TelegramSink } from "./telegram.js";
 import { msUntilRushEnd } from "./schedule.js";
 import type { ProviderAdapter, Transport } from "./types.js";
 
@@ -116,4 +117,46 @@ export async function runTelegram(command: Extract<Command, { kind: "telegram" }
   }
   deps.out(["chatId\t종류\t이름", ...chats.map((c) => `${c.id}\t${c.type}\t${c.name}`)].join("\n") + "\n");
   return 0;
+}
+
+export interface NotifyTestDeps {
+  env: Record<string, string | undefined>;
+  sink: TelegramSink;
+  discordSink: DiscordSink;
+  out: (text: string) => void;
+  err: (text: string) => void;
+}
+
+/**
+ * notify test: 켜진 알림 대상(이름을 주면 꺼진 것이어도 그 하나)마다 소리 나는 시험 메시지를 보낸다.
+ * 시작 알림은 무음이라 폰이 울리는지는 이 명령으로만 확인한다.
+ */
+export async function runNotifyTest(command: Extract<Command, { kind: "notify" }>, deps: NotifyTestDeps): Promise<number> {
+  if (command.sub !== "test") {
+    deps.err("사용법: notify test [설정 파일] [알림 대상 이름]\n");
+    return 1;
+  }
+  const config = readConfig(command.configPath, deps.env);
+  // 이름을 직접 주면 꺼 둔 대상도 시험한다(켜기 전에 확인하려는 경우).
+  const all = Object.entries(config.notifiers);
+  const targets = command.name ? all.filter(([name]) => name === command.name) : all.filter(([, n]) => n.enabled);
+  if (targets.length === 0) {
+    deps.err(`${command.name ? `알림 대상 ${command.name}이(가) 없다. ` : ""}쓸 수 있는 값: ${all.map(([n]) => n).join(", ") || "(없음)"}\n`);
+    return 1;
+  }
+  const text = "🔔 overlord 알림 시험\n이 메시지가 소리와 함께 왔다면 알림이 정상이다.";
+  let failed = false;
+  for (const [name, n] of targets) {
+    try {
+      if (n.type === "discord") await deps.discordSink.send(n.webhookUrl, toDiscordPayload({ chatId: "discord", text, parse_mode: "HTML" }));
+      else await deps.sink.sendMessage(n.botToken, { chatId: n.chatId, text, parse_mode: "HTML" });
+      deps.out(`${name}: 보냈다\n`);
+    } catch (e) {
+      failed = true;
+      const status = e instanceof ChannelError ? ` (HTTP ${e.status ?? "네트워크 오류"})` : "";
+      // 오류 원문에 토큰이 들어 있을 수 있어 싣지 않는다.
+      deps.out(`${name}: 실패${status}\n`);
+    }
+  }
+  return failed ? 1 : 0;
 }

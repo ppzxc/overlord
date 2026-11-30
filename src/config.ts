@@ -7,6 +7,9 @@ import { WEEKDAY_KEYS } from "./schedule.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD 형식이어야 한다");
 
+/** Discord incoming webhook 주소. 토큰이 들어 있어 비밀값으로 다룬다. */
+const DISCORD_WEBHOOK = /^https:\/\/(?:discord|discordapp)\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/;
+
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:MM 형식이어야 한다");
 
 const configSchema = z.strictObject({
@@ -64,11 +67,19 @@ const configSchema = z.strictObject({
     .default({}),
   notifiers: z.record(
     z.string(),
-    z.strictObject({
-      type: z.literal("telegram"),
-      botToken: z.string().min(1),
-      chatId: z.union([z.string().min(1), z.number()]).transform(String),
-    }),
+    z.discriminatedUnion("type", [
+      z.strictObject({
+        type: z.literal("telegram"),
+        enabled: z.boolean().default(true),
+        botToken: z.string().min(1),
+        chatId: z.union([z.string().min(1), z.number()]).transform(String),
+      }),
+      z.strictObject({
+        type: z.literal("discord"),
+        enabled: z.boolean().default(true),
+        webhookUrl: z.string().regex(DISCORD_WEBHOOK, "https://discord.com/api/webhooks/<id>/<token> 형식이어야 한다"),
+      }),
+    ]),
   ),
   watches: z
     .array(
@@ -134,6 +145,28 @@ function checkNotifiers(config: Config): Problem[] {
   return [...watchProblems, ...reminderProblems];
 }
 
+/**
+ * 꺼진(`enabled: false`) 알림 대상을 감시 조건과 추첨 알림의 notify에서 뺀다. 전송 단계에서 건너뛰면 실패로 셈해져
+ * 재시도와 살아있음 신호가 꼬이므로, 설정을 읽을 때 한 번만 거른다. 켜진 대상이 하나도 안 남으면 오류다
+ * (알림이 어디로도 안 가는데 살아있음 신호만 정상으로 나가는 것을 막는다).
+ */
+function dropDisabledNotifiers(config: Config): { config: Config; problems: Problem[] } {
+  const off = new Set(Object.entries(config.notifiers).filter(([, n]) => !n.enabled).map(([name]) => name));
+  if (off.size === 0) return { config, problems: [] };
+  const problems: Problem[] = [];
+  const watches = config.watches.map((w, i) => {
+    const notify = w.notify.filter((n) => !off.has(n));
+    if (notify.length === 0) problems.push({ path: ["watches", i, "notify"], message: `켜진 알림 대상이 없다(꺼진 대상: ${w.notify.join(", ")})` });
+    return { ...w, notify };
+  });
+  const reminder = config.forestLotteryReminder;
+  const reminderNotify = reminder.notify.filter((n) => !off.has(n));
+  if (reminder.enabled && reminderNotify.length === 0) {
+    problems.push({ path: ["forestLotteryReminder", "notify"], message: `켜진 알림 대상이 없다(꺼진 대상: ${reminder.notify.join(", ")})` });
+  }
+  return { config: { ...config, watches, forestLotteryReminder: { ...reminder, notify: reminderNotify } }, problems };
+}
+
 /** 예약처가 선언한 비밀 값(`ProviderInfo.secrets`)이 환경에 있는지 본다. 그 예약처를 가리키는 감시 조건이 있을 때만 확인한다. 값은 셸·변수 확장 없이 그대로 읽으므로 메시지에도 싣지 않는다. */
 function checkSecrets(config: Config, env: Record<string, string | undefined>, adapters: Record<string, ProviderAdapter>): Problem[] {
   const problems: Problem[] = [];
@@ -181,5 +214,7 @@ export function loadConfig(
   }
   const problems: Problem[] = [...checkNotifiers(parsed.data), ...checkAgainstProviders(parsed.data, adapters), ...checkSecrets(parsed.data, env, adapters)];
   if (problems.length > 0) throw new ConfigError(problems.map((p) => describe(p.path, p.message)));
-  return parsed.data;
+  const { config, problems: offProblems } = dropDisabledNotifiers(parsed.data);
+  if (offProblems.length > 0) throw new ConfigError(offProblems.map((p) => describe(p.path, p.message)));
+  return config;
 }

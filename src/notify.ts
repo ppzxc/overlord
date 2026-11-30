@@ -2,7 +2,8 @@ import type { Config } from "./config.js";
 import type { PollerDeps } from "./poller.js";
 import type { ProviderHealth } from "./health.js";
 import { isQuiet } from "./schedule.js";
-import { sendWithRetry, type TelegramMessage } from "./telegram.js";
+import { asChannelSink, DISCORD_SPLIT_TEXT, type DiscordSink } from "./discord.js";
+import { ChannelError, sendWithRetry, type TelegramMessage, type TelegramSink } from "./telegram.js";
 import type { ProviderInfo } from "./types.js";
 
 export const DEFAULT_POLL_INTERVAL_SECONDS = 150;
@@ -13,6 +14,23 @@ export function pollIntervalMs(config: Config, providerId: string, info: Provide
     config.providers[providerId]?.pollIntervalSeconds ?? info?.defaultPollIntervalSeconds ?? DEFAULT_POLL_INTERVAL_SECONDS;
   return seconds * 1000;
 }
+
+type Notifier = Config["notifiers"][string];
+
+/** 렌더러에 넘기는 수신처 값. Telegram은 chat, Discord는 webhook이 곧 수신처라 자리만 채운다. */
+export const chatIdOf = (n: Notifier): string => (n.type === "telegram" ? n.chatId : "discord");
+
+/** 알림 대상의 비밀값(Telegram 봇 토큰, Discord webhook 주소). 로그와 오류에서 가린다. */
+export const secretOf = (n: Notifier): string => (n.type === "telegram" ? n.botToken : n.webhookUrl);
+
+/** 빈자리 알림 한 건의 글자 수 한도. 렌더러 기본값(Telegram 4096)을 쓰려면 undefined. */
+export const maxTextOf = (n: Notifier): number | undefined => (n.type === "discord" ? DISCORD_SPLIT_TEXT : undefined);
+
+const noDiscord: DiscordSink = {
+  send: async () => {
+    throw new ChannelError("Discord 전송 수단이 연결되지 않았다");
+  },
+};
 
 export interface DayStats {
   rounds: number;
@@ -70,12 +88,14 @@ export function createShared(deps: PollerDeps, signal: AbortSignal): Shared {
   /** 알림 한 건을 재시도 정책으로 보낸다. 조용한 시간이면 무음으로 보낸다. 실패해도 던지지 않는다. */
   const send: Sender = async (notifierName, label, msg) => {
     const notifier = config.notifiers[notifierName]!; // 설정을 읽을 때 notify 이름을 이미 검증했다.
-    const built = msg(notifier.chatId);
+    const built = msg(chatIdOf(notifier));
+    const sink: TelegramSink = notifier.type === "discord" ? asChannelSink(deps.discordSink ?? noDiscord) : deps.sink;
+    const secret = secretOf(notifier);
     const message: TelegramMessage = isQuiet(clock.now(), config.quietHours) ? { ...built, disable_notification: true } : built;
     try {
       await sendWithRetry(
-        deps.sink,
-        notifier.botToken,
+        sink,
+        secret,
         message,
         (ms) => clock.sleep(ms, signal),
         () => signal.aborted,
@@ -88,7 +108,7 @@ export function createShared(deps: PollerDeps, signal: AbortSignal): Shared {
       if (!signal.aborted) {
         results.set(notifierName, false);
         // sink가 던지는 오류에는 토큰이 없지만, 남의 오류 메시지를 그대로 믿지 않는다.
-        const text = errMessage(err).replaceAll(notifier.botToken, "***");
+        const text = errMessage(err).replaceAll(secret, "***");
         log("notify failed", { watch: label, notifier: notifierName, message: text });
       }
       return false;
